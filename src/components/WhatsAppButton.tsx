@@ -1,3 +1,6 @@
+"use client";
+
+import { registrarAviso } from "@/actions/difusion";
 import { linkWhatsApp } from "@/lib/whatsapp";
 
 type Props = {
@@ -5,9 +8,11 @@ type Props = {
   mensaje: string;
   texto?: string;
   compacto?: boolean;
+  /** Si se indica, se guarda la fecha del aviso en la ficha del socio al tocar el botón. */
+  socioId?: number;
 };
 
-export function WhatsAppButton({ telefono, mensaje, texto = "Avisar por WhatsApp", compacto }: Props) {
+export function WhatsAppButton({ telefono, mensaje, texto = "Avisar por WhatsApp", compacto, socioId }: Props) {
   const clase = compacto
     ? "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold"
     : "inline-flex w-full items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-semibold sm:w-auto sm:py-2";
@@ -28,6 +33,9 @@ export function WhatsAppButton({ telefono, mensaje, texto = "Avisar por WhatsApp
       href={linkWhatsApp(telefono, mensaje)}
       target="_blank"
       rel="noopener noreferrer"
+      onClick={() => {
+        if (socioId) registrarAviso(socioId).catch(() => {});
+      }}
       className={`${clase} bg-[#25D366] text-white shadow-sm transition hover:bg-[#1ebe5b]`}
     >
       <IconoWhatsApp /> {texto}

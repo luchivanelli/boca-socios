@@ -9,6 +9,7 @@ import { Resumen } from "@/components/Resumen";
 import { ScrollAlListado } from "@/components/ScrollAlListado";
 import { SelectAuto } from "@/components/SelectAuto";
 import { WhatsAppButton } from "@/components/WhatsAppButton";
+import { Difusion } from "@/components/Difusion";
 import { MESES_LARGO, METODO_PAGO_LABEL, METODOS_PAGO, METODOS_SIN_CUOTA } from "@/lib/constants";
 import { etiquetaCuota } from "@/lib/cuotas";
 import { getDetalleDeuda, getListadoSocios } from "@/lib/listado";
@@ -28,6 +29,7 @@ export const dynamic = "force-dynamic";
 
 const POR_PAGINA = 50;
 const MINIMOS = [1, 2, 3, 4, 6];
+const MAXIMOS = [1, 2, 3, 4, 6, 12];
 
 export default async function DeudoresPage({
   searchParams,
@@ -39,6 +41,8 @@ export default async function DeudoresPage({
   const q = leerTexto(sp, "q");
   const metodoPago = leerMetodoPago(sp);
   const minimo = Math.max(1, leerEntero(sp, "min", 1));
+  const maximoLeido = leerEntero(sp, "max", 0);
+  const maximo = MAXIMOS.includes(maximoLeido) ? maximoLeido : 0; // 0 = sin límite
   const orden = leerOrdenDeudores(sp);
   const paginaPedida = Math.max(1, leerEntero(sp, "pagina", 1));
 
@@ -48,13 +52,13 @@ export default async function DeudoresPage({
 
   // Solo los deudores salen de la base, de a 50; el detalle de meses se pide para esa página.
   const { filas, conteos, pagina, paginas } = await getListadoSocios(
-    { q, estado: "ACTIVO", metodoPago, cuotas: "deudores", minDeuda: minimo, orden },
+    { q, estado: "ACTIVO", metodoPago, cuotas: "deudores", minDeuda: minimo, maxDeuda: maximo || undefined, orden },
     { anio, pagina: paginaPedida, porPagina: POR_PAGINA, hoy },
   );
   const detalle = await getDetalleDeuda(filas.map((f) => f.socio.id), hoy);
   const deudores = filas.map((f) => ({ socio: f.socio, deuda: detalle.get(f.socio.id) ?? [] }));
 
-  const filtrosActivos = [q, metodoPago, minimo > 1, orden !== ORDEN_DEUDORES_POR_DEFECTO].filter(Boolean).length;
+  const filtrosActivos = [q, metodoPago, minimo > 1, maximo > 0, orden !== ORDEN_DEUDORES_POR_DEFECTO].filter(Boolean).length;
   const hayFiltros = filtrosActivos > 0;
   const metodosConCuota = METODOS_PAGO.filter((m) => !METODOS_SIN_CUOTA.includes(m));
 
@@ -73,8 +77,20 @@ export default async function DeudoresPage({
         <Resumen titulo="Sin teléfono" valor={conteos.sinTelefono} />
       </div>
 
+      {minimo > maximo && maximo > 0 ? (
+        <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          El mínimo de cuotas es mayor que el máximo: no hay socios que cumplan las dos condiciones.
+        </p>
+      ) : (
+        <Difusion
+          filtros={{ q, metodoPago, minDeuda: minimo, maxDeuda: maximo || undefined, orden }}
+          total={conteos.listados}
+          descripcion={describirFiltro(minimo, maximo, metodoPago, q)}
+        />
+      )}
+
       <div className="sticky top-[60px] z-10 -mx-3 bg-[#f3f5fa] px-3 py-2 sm:static sm:mx-0 sm:bg-transparent sm:px-0 sm:pb-0">
-        <form className="grid gap-1.5 rounded-lg border border-slate-200 bg-white p-2.5 shadow-sm sm:gap-2 sm:p-3 sm:grid-cols-[1fr_auto] lg:grid-cols-[1fr_auto_auto_auto_auto] sm:items-end">
+        <form className="grid gap-1.5 rounded-lg border border-slate-200 bg-white p-2.5 shadow-sm sm:gap-2 sm:p-3 sm:grid-cols-[1fr_auto] lg:grid-cols-[1fr_auto_auto_auto_auto_auto] sm:items-end">
           <div>
             <label htmlFor="q" className="mb-1 block text-xs font-medium text-slate-600">
               Buscar
@@ -125,7 +141,20 @@ export default async function DeudoresPage({
                   ))}
                 </SelectAuto>
               </div>
-              <div className="col-span-2 sm:col-span-1">
+              <div>
+                <label htmlFor="max" className="mb-1 block text-xs font-medium text-slate-600">
+                  Debe como máximo
+                </label>
+                <SelectAuto id="max" name="max" defaultValue={maximo || ""} className={selectClase}>
+                  <option value="">Sin límite</option>
+                  {MAXIMOS.map((n) => (
+                    <option key={n} value={n}>
+                      {n} {n === 1 ? "cuota" : "cuotas"}
+                    </option>
+                  ))}
+                </SelectAuto>
+              </div>
+              <div>
                 <label htmlFor="orden" className="mb-1 block text-xs font-medium text-slate-600">
                   Ordenar por
                 </label>
@@ -149,7 +178,7 @@ export default async function DeudoresPage({
         </form>
       </div>
 
-      <ScrollAlListado clave={`${pagina}-${q ?? ""}-${metodoPago ?? ""}-${minimo}-${orden}`} />
+      <ScrollAlListado clave={`${pagina}-${q ?? ""}-${metodoPago ?? ""}-${minimo}-${maximo}-${orden}`} />
       <div id="listado" className="scroll-mt-44 sm:scroll-mt-20" />
 
       {deudores.length === 0 && (
@@ -190,11 +219,17 @@ export default async function DeudoresPage({
               <div className="mt-3 flex items-center justify-between gap-2">
                 <span className="font-mono text-xs text-slate-500">
                   {socio.telefono ?? "Sin teléfono cargado"}
+                  {socio.ultimoAviso && (
+                    <span className="block font-sans text-[11px] text-slate-400">
+                      Avisado {formatearFecha(socio.ultimoAviso)}
+                    </span>
+                  )}
                 </span>
                 <WhatsAppButton
                   telefono={socio.telefono}
                   mensaje={mensajeDeuda(socio, deuda)}
                   texto="Avisar"
+                  socioId={socio.id}
                 />
               </div>
             </li>
@@ -257,7 +292,13 @@ export default async function DeudoresPage({
                       mensaje={mensajeDeuda(socio, deuda)}
                       texto="Avisar"
                       compacto
+                      socioId={socio.id}
                     />
+                    {socio.ultimoAviso && (
+                      <span className="mt-0.5 block text-[11px] text-slate-400">
+                        Avisado {formatearFecha(socio.ultimoAviso)}
+                      </span>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -282,3 +323,22 @@ export default async function DeudoresPage({
 
 const selectClase =
   "w-full text-sm sm:text-base rounded-md border border-slate-300 bg-white px-2 py-1.5 focus:border-boca-azul focus:outline-none focus:ring-2 focus:ring-boca-amarillo";
+
+function formatearFecha(fecha: Date) {
+  return fecha.toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", timeZone: "America/Argentina/Buenos_Aires" });
+}
+
+/** Texto corto del filtro aplicado, para el encabezado de la difusión. */
+function describirFiltro(minimo: number, maximo: number, metodo: string | undefined, q: string | undefined) {
+  const cuotas = (n: number) => `${n} ${n === 1 ? "cuota" : "cuotas"}`;
+  let rango: string;
+  if (maximo && minimo === maximo) rango = `deben ${cuotas(minimo)}`;
+  else if (maximo && minimo > 1) rango = `deben entre ${minimo} y ${maximo} cuotas`;
+  else if (maximo) rango = `deben hasta ${cuotas(maximo)}`;
+  else if (minimo > 1) rango = `deben ${minimo} cuotas o más`;
+  else rango = "tienen cuotas pendientes";
+  const partes = [`Socios que ${rango}`];
+  if (metodo) partes.push(`pago por ${METODO_PAGO_LABEL[metodo as keyof typeof METODO_PAGO_LABEL].toLowerCase()}`);
+  if (q) partes.push(`búsqueda "${q}"`);
+  return partes.join(" · ");
+}

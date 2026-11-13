@@ -38,6 +38,8 @@ model Socio {
   fechaBaja     DateTime?  @db.Date
   /// Notas libres de la comisión (opcional).
   observaciones String?
+  /// Último aviso de deuda enviado por WhatsApp desde la app.
+  ultimoAviso   DateTime?
   pagos         Pago[]
   createdAt     DateTime   @default(now())
   updatedAt     DateTime   @updatedAt

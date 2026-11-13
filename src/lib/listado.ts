@@ -17,6 +17,8 @@ export type FiltrosListado = {
   cuotas?: FiltroCuotas;
   /** Solo socios que deben al menos esta cantidad de cuotas. */
   minDeuda?: number;
+  /** Solo socios que deben como máximo esta cantidad de cuotas. */
+  maxDeuda?: number;
   orden?: Orden;
 };
 
@@ -35,6 +37,7 @@ export type SocioListado = {
   fechaAlta: Date;
   fechaBaja: Date | null;
   observaciones: string | null;
+  ultimoAviso: Date | null;
 };
 
 export type FilaListado = {
@@ -71,11 +74,12 @@ const ORDEN_SQL: Record<Orden, Prisma.Sql> = {
   "deuda-asc": Prisma.sql`deuda ASC, apellido ASC, nombre ASC`,
 };
 
-function condicionCuotas(cuotas?: FiltroCuotas, minDeuda?: number): Prisma.Sql {
+function condicionCuotas(cuotas?: FiltroCuotas, minDeuda?: number, maxDeuda?: number): Prisma.Sql {
   const partes: Prisma.Sql[] = [];
   if (cuotas === "deudores") partes.push(Prisma.sql`deuda > 0`);
   if (cuotas === "al-dia") partes.push(Prisma.sql`deuda = 0 AND estado = 'ACTIVO'`);
   if (minDeuda && minDeuda > 0) partes.push(Prisma.sql`deuda >= ${minDeuda}::int`);
+  if (maxDeuda && maxDeuda > 0) partes.push(Prisma.sql`deuda <= ${maxDeuda}::int`);
   return partes.length > 0 ? Prisma.join(partes, " AND ") : Prisma.sql`TRUE`;
 }
 
@@ -94,13 +98,21 @@ function cteBase(filtros: FiltrosListado, anio: number, hoy: Date) {
   if (filtros.metodoPago) {
     condiciones.push(Prisma.sql`s."metodoPago" = ${filtros.metodoPago}::"MetodoPago"`);
   }
-  const texto = filtros.q?.trim();
-  if (texto) {
-    const like = `%${texto}%`;
-    const numero = Number(texto);
+  // Cada palabra tiene que aparecer en algún campo ("juan perez" = nombre Juan y apellido Pérez).
+  // Sin distinguir mayúsculas ni tildes.
+  const palabras = (filtros.q ?? "")
+    .normalize("NFD")
+    .replace(/[́̈]/g, "") // saca tildes y diéresis, conserva la ñ
+    .normalize("NFC")
+    .split(/\s+/)
+    .filter(Boolean);
+  const sinTildes = (campo: Prisma.Sql) => Prisma.sql`translate(${campo}, 'áéíóúüÁÉÍÓÚÜ', 'aeiouuAEIOUU')`;
+  for (const palabra of palabras) {
+    const like = `%${palabra}%`;
+    const numero = Number(palabra);
     const porNumero = Number.isInteger(numero) ? Prisma.sql`OR s."nroSocio" = ${numero}::int` : Prisma.empty;
     condiciones.push(
-      Prisma.sql`(s.nombre ILIKE ${like} OR s.apellido ILIKE ${like} OR s.localidad ILIKE ${like} OR s.dni LIKE ${like} ${porNumero})`,
+      Prisma.sql`(${sinTildes(Prisma.sql`s.nombre`)} ILIKE ${like} OR ${sinTildes(Prisma.sql`s.apellido`)} ILIKE ${like} OR ${sinTildes(Prisma.sql`s.localidad`)} ILIKE ${like} OR s.dni LIKE ${like} ${porNumero})`,
     );
   }
   const where = condiciones.length > 0 ? Prisma.sql`WHERE ${Prisma.join(condiciones, " AND ")}` : Prisma.empty;
@@ -113,7 +125,7 @@ function cteBase(filtros: FiltrosListado, anio: number, hoy: Date) {
       SELECT
         s.id, s.nombre, s.apellido, s."nroSocio", s.dni, s.localidad, s.direccion, s.telefono,
         s.estado::text AS estado, s.carnet, s."metodoPago"::text AS "metodoPago",
-        s."fechaAlta", s."fechaBaja", s.observaciones,
+        s."fechaAlta", s."fechaBaja", s.observaciones, s."ultimoAviso",
         CASE
           WHEN s.estado = 'INACTIVO' OR s."metodoPago" IN ('DEBITO_AUTOMATICO', 'BEBE') THEN 0
           ELSE GREATEST(
@@ -156,7 +168,7 @@ export async function getListadoSocios(
 ) {
   const hoy = opciones.hoy ?? new Date();
   const base = cteBase(filtros, opciones.anio, hoy);
-  const filtroCuotas = condicionCuotas(filtros.cuotas, filtros.minDeuda);
+  const filtroCuotas = condicionCuotas(filtros.cuotas, filtros.minDeuda, filtros.maxDeuda);
   const orden = ORDEN_SQL[filtros.orden ?? ORDEN_POR_DEFECTO];
 
   const [conteo] = await prisma.$queryRaw<
@@ -203,7 +215,7 @@ export async function getTodosLosSocios(filtros: FiltrosListado, anio: number, h
   const filas = await prisma.$queryRaw<FilaSql[]>(Prisma.sql`
     ${base}
     SELECT * FROM base
-    WHERE ${condicionCuotas(filtros.cuotas, filtros.minDeuda)}
+    WHERE ${condicionCuotas(filtros.cuotas, filtros.minDeuda, filtros.maxDeuda)}
     ORDER BY ${ORDEN_SQL[filtros.orden ?? ORDEN_POR_DEFECTO]}
   `);
   return filas.map(aFila);

@@ -263,7 +263,6 @@ export default async function SociosPage({
                 <th className="sticky left-14 z-30 bg-boca-azul px-2 py-2 shadow-[4px_0_6px_-4px_rgba(0,0,0,0.35)]">Socio</th>
                 <th className="px-2 py-2">DNI</th>
                 <th className="px-2 py-2">Localidad</th>
-                <th className="px-2 py-2">Dirección</th>
                 <th className="px-2 py-2">Alta</th>
                 <th className="px-2 py-2">Pago</th>
                 {MESES.map((m, i) => (
@@ -299,7 +298,6 @@ export default async function SociosPage({
                   </td>
                   <td className="font-mono text-xs">{socio.dni}</td>
                   <td className="text-xs">{socio.localidad}</td>
-                  <td className="text-xs">{socio.direccion ?? <span className="text-slate-300">—</span>}</td>
                   <td>
                     <EstadoBadge estado={socio.estado} />
                   </td>

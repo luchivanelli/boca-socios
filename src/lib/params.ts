@@ -45,7 +45,7 @@ export type Orden = keyof typeof ORDENES | keyof typeof ORDENES_DEUDORES;
 export type OrdenDeudores = keyof typeof ORDENES_DEUDORES;
 
 export const ORDEN_POR_DEFECTO: Orden = "nroSocio-asc";
-export const ORDEN_DEUDORES_POR_DEFECTO: OrdenDeudores = "deuda-desc";
+export const ORDEN_DEUDORES_POR_DEFECTO: OrdenDeudores = "deuda-asc";
 
 export function leerOrden(sp: SearchParams): Orden {
   const v = primero(sp.orden);

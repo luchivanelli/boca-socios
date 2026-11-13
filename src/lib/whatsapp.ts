@@ -39,8 +39,8 @@ export function mensajeDeuda(
   const texto = cantidad === 1 ? "1 cuota pendiente" : `${cantidad} cuotas pendientes`;
   return (
     `Hola ${socio.nombre}! Te escribimos de ${NOMBRE_PENA}. ` +
-    `Te recordamos que tenés ${texto}: ${describirCuotas(cuotas)}. ` +
-    `Tu forma de pago registrada es ${METODO_PAGO_LABEL[socio.metodoPago].toLowerCase()}. ` +
+    `Te recordamos que tenés ${texto}: ${describirCuotas(cuotas)}. `  +
+    `Nuestro alias es: unicodeprimera (Banco Macro). ` +
     `Cualquier duda escribinos por acá. ¡Gracias y vamos Boca!`
   );
 }
