@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Gift, Maximize2, Minimize2, Play, RotateCcw, Trophy, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { ChevronDown, Gift, Loader2, Maximize2, Minimize2, Play, RotateCcw, Trophy, X } from "lucide-react";
 import { NOMBRE_PENA } from "@/lib/constants";
 
 export type Participante = {
@@ -11,9 +12,21 @@ export type Participante = {
   nroSocio: number;
 };
 
+/** Mes hasta el cual los socios tienen que estar al día para participar. */
+export type OpcionCorte = {
+  /** "AAAA-MM", va en la URL como ?hasta= */
+  valor: string;
+  /** "Septiembre 2026" */
+  etiqueta: string;
+  /** "septiembre" */
+  mes: string;
+};
+
 type Props = {
   participantes: Participante[];
   tituloPorDefecto: string;
+  opcionesCorte: OpcionCorte[];
+  corte: string;
 };
 
 type Fase = "girando" | "ganador" | "final";
@@ -42,7 +55,19 @@ function elegirGanadores(lista: Participante[], cantidad: number) {
   return copia.slice(0, cantidad);
 }
 
-export function Sorteo({ participantes, tituloPorDefecto }: Props) {
+export function Sorteo({ participantes, tituloPorDefecto, opcionesCorte, corte }: Props) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const [cargando, startTransition] = useTransition();
+  const opcionCorte = opcionesCorte.find((o) => o.valor === corte) ?? opcionesCorte[0];
+  const leyendaAlDia = `al día a ${opcionCorte.mes}`;
+
+  function cambiarCorte(valor: string) {
+    startTransition(() => {
+      router.replace(`${pathname}?hasta=${valor}`, { scroll: false });
+    });
+  }
+
   const [titulo, setTitulo] = useState(tituloPorDefecto);
   const [cantidad, setCantidad] = useState(1);
   const [mostrarNro, setMostrarNro] = useState(true);
@@ -65,20 +90,47 @@ export function Sorteo({ participantes, tituloPorDefecto }: Props) {
         <div className="flex items-center justify-between gap-3 rounded-md bg-boca-azul px-4 py-3 text-white">
           <div>
             <p className="text-xs uppercase tracking-wide text-boca-amarillo">Participantes</p>
-            <p className="text-2xl font-bold">
-              {maximo} {maximo === 1 ? "socio al día" : "socios al día"}
+            <p className={`text-2xl font-bold transition-opacity ${cargando ? "opacity-50" : ""}`}>
+              {maximo} {maximo === 1 ? "socio" : "socios"} {leyendaAlDia}
             </p>
           </div>
-          <Gift className="h-10 w-10 text-boca-amarillo" aria-hidden />
+          {cargando ? (
+            <Loader2 className="h-10 w-10 animate-spin text-boca-amarillo" aria-hidden />
+          ) : (
+            <Gift className="h-10 w-10 text-boca-amarillo" aria-hidden />
+          )}
         </div>
 
-        {maximo === 0 && (
+        {maximo === 0 && !cargando && (
           <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-            No hay socios activos al día. Marcá las cuotas pagadas en el listado y volvé a intentar.
+            No hay socios activos {leyendaAlDia}. Elegí otro mes o marcá las cuotas pagadas en el
+            listado y volvé a intentar.
           </p>
         )}
 
         <div className="grid gap-4 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <label htmlFor="corte" className="mb-1 block text-sm font-medium text-slate-700">
+              Participan los socios al día hasta
+            </label>
+            <select
+              id="corte"
+              value={corte}
+              onChange={(e) => cambiarCorte(e.target.value)}
+              disabled={cargando}
+              className={`${inputClase} bg-white disabled:opacity-60`}
+            >
+              {opcionesCorte.map((o) => (
+                <option key={o.valor} value={o.valor}>
+                  {o.etiqueta}
+                </option>
+              ))}
+            </select>
+            <p className="mt-1 text-xs text-slate-500">
+              Socios activos que no deben ninguna cuota hasta ese mes inclusive. Los de débito
+              automático participan siempre.
+            </p>
+          </div>
           <div className="sm:col-span-2">
             <label htmlFor="titulo" className="mb-1 block text-sm font-medium text-slate-700">
               Título del sorteo
@@ -143,7 +195,7 @@ export function Sorteo({ participantes, tituloPorDefecto }: Props) {
           <button
             type="button"
             onClick={iniciar}
-            disabled={maximo === 0}
+            disabled={maximo === 0 || cargando}
             className="inline-flex items-center justify-center gap-2 rounded-md bg-boca-azul px-5 py-2.5 text-sm font-semibold text-boca-amarillo shadow transition hover:bg-boca-azul-claro disabled:opacity-60"
           >
             <Play className="h-4 w-4" aria-hidden />
@@ -159,6 +211,7 @@ export function Sorteo({ participantes, tituloPorDefecto }: Props) {
           participantes={participantes}
           ganadores={ganadores}
           mostrarNro={mostrarNro}
+          leyendaAlDia={leyendaAlDia}
           onRepetir={() => {
             setGanadores(elegirGanadores(participantes, cantidadValida));
             setRonda((r) => r + 1);
@@ -178,12 +231,21 @@ type EscenarioProps = {
   participantes: Participante[];
   ganadores: Participante[];
   mostrarNro: boolean;
+  leyendaAlDia: string;
   onRepetir: () => void;
   onSalir: () => void;
 };
 
 /** Pantalla completa con la animación: gira nombres, revela cada ganador y cierra con la lista. */
-function Escenario({ titulo, participantes, ganadores, mostrarNro, onRepetir, onSalir }: EscenarioProps) {
+function Escenario({
+  titulo,
+  participantes,
+  ganadores,
+  mostrarNro,
+  leyendaAlDia,
+  onRepetir,
+  onSalir,
+}: EscenarioProps) {
   const [fase, setFase] = useState<Fase>("girando");
   const [indice, setIndice] = useState(0);
   const [enPantalla, setEnPantalla] = useState<Participante>(participantes[0]);
@@ -294,7 +356,7 @@ function Escenario({ titulo, participantes, ganadores, mostrarNro, onRepetir, on
           <p className="text-sm font-semibold uppercase tracking-[0.3em] text-boca-amarillo">{NOMBRE_PENA}</p>
           <h2 className="text-2xl font-black sm:text-3xl">{titulo}</h2>
           <p className="text-xs text-white/70">
-            Participan {participantes.length} socios al día
+            Participan {participantes.length} socios {leyendaAlDia}
           </p>
         </header>
 

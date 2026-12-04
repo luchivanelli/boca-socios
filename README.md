@@ -127,6 +127,8 @@ La sesión es una cookie firmada con `AUTH_SECRET` que dura 30 días. El archivo
 ## Sorteo
 
 En **Sorteo** participan solo los socios activos al día (incluidos los de débito automático).
+Se puede elegir hasta qué mes tienen que estar al día (uno de los últimos 5 meses; por defecto el
+actual), y queda en la URL como `?hasta=AAAA-MM`.
 Se elige título y cantidad de ganadores, y la animación corre a pantalla completa en formato
 vertical 9:16 para grabar la pantalla y subirla a Instagram: los nombres giran, se frenan y
 revelan a cada ganador con confeti; al final queda la lista completa. Los ganadores se eligen
