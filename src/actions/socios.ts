@@ -7,9 +7,9 @@ import { prisma } from "@/lib/prisma";
 import { ESTADOS, ESTADOS_CUOTA, METODOS_PAGO } from "@/lib/constants";
 import { parsearMes } from "@/lib/cuotas";
 import { capitalizar } from "@/lib/texto";
-import { getAnioInicio } from "@/lib/socios";
+import { getAnioInicio, getProximoNroSocio } from "@/lib/socios";
 import { getDetalleDeuda, getTodosLosSocios } from "@/lib/listado";
-import { aExportable, type FiltrosExportacion, type SocioExportable, type TipoExportacion } from "@/lib/exportar";
+import { aExportable, fechaReferencia, type FiltrosExportacion, type SocioExportable, type TipoExportacion } from "@/lib/exportar";
 
 export type FormState = {
   error?: string;
@@ -40,7 +40,14 @@ function texto(formData: FormData, campo: string) {
   return typeof valor === "string" ? valor.trim() : "";
 }
 
-function validar(formData: FormData): { datos?: DatosSocio; errores: Record<string, string> } {
+/**
+ * Valida el formulario. Con `nroOpcional` (alta de socio) el Nº de socio puede venir vacío:
+ * en ese caso se devuelve `nroSocio: null` y se asigna automáticamente al crear.
+ */
+function validar(
+  formData: FormData,
+  { nroOpcional = false } = {},
+): { datos?: Omit<DatosSocio, "nroSocio"> & { nroSocio: number | null }; errores: Record<string, string> } {
   const errores: Record<string, string> = {};
 
   const nombre = capitalizar(texto(formData, "nombre"));
@@ -58,8 +65,10 @@ function validar(formData: FormData): { datos?: DatosSocio; errores: Record<stri
   if (!nombre) errores.nombre = "El nombre es obligatorio.";
   if (!apellido) errores.apellido = "El apellido es obligatorio.";
 
-  const nroSocio = Number(nroSocioTexto);
-  if (!nroSocioTexto || !Number.isInteger(nroSocio) || nroSocio <= 0) {
+  const nroSocio = nroSocioTexto ? Number(nroSocioTexto) : null;
+  if (nroSocio === null) {
+    if (!nroOpcional) errores.nroSocio = "Ingresá un número de socio válido.";
+  } else if (!Number.isInteger(nroSocio) || nroSocio <= 0) {
     errores.nroSocio = "Ingresá un número de socio válido.";
   }
 
@@ -138,15 +147,26 @@ function errorDeUnicidad(e: unknown): FormState | undefined {
 }
 
 export async function crearSocio(_prev: FormState, formData: FormData): Promise<FormState> {
-  const { datos, errores } = validar(formData);
+  const { datos, errores } = validar(formData, { nroOpcional: true });
   if (!datos) return { fieldErrors: errores };
 
-  let nuevoId: number;
-  try {
-    const socio = await prisma.socio.create({ data: datos });
-    nuevoId = socio.id;
-  } catch (e) {
-    return errorDeUnicidad(e) ?? { error: "No se pudo crear el socio. Intentá de nuevo." };
+  const nroAutomatico = datos.nroSocio === null;
+  let nuevoId: number | undefined;
+  // Si el número es automático y otra persona carga un socio al mismo tiempo,
+  // puede chocar con el mismo número: se reintenta con el siguiente.
+  for (let intento = 0; nuevoId === undefined; intento++) {
+    try {
+      const nroSocio = datos.nroSocio ?? (await getProximoNroSocio());
+      const socio = await prisma.socio.create({ data: { ...datos, nroSocio } });
+      nuevoId = socio.id;
+    } catch (e) {
+      const choqueNro =
+        e instanceof Prisma.PrismaClientKnownRequestError &&
+        e.code === "P2002" &&
+        ((e.meta?.target as string[] | undefined) ?? []).includes("nroSocio");
+      if (nroAutomatico && choqueNro && intento < 3) continue;
+      return errorDeUnicidad(e) ?? { error: "No se pudo crear el socio. Intentá de nuevo." };
+    }
   }
 
   // Las cuotas anteriores al mes de alta no corresponden: quedan nulas automáticamente.
@@ -163,10 +183,10 @@ export async function actualizarSocio(
   formData: FormData,
 ): Promise<FormState> {
   const { datos, errores } = validar(formData);
-  if (!datos) return { fieldErrors: errores };
+  if (!datos || datos.nroSocio === null) return { fieldErrors: errores };
 
   try {
-    await prisma.socio.update({ where: { id }, data: datos });
+    await prisma.socio.update({ where: { id }, data: { ...datos, nroSocio: datos.nroSocio } });
   } catch (e) {
     return errorDeUnicidad(e) ?? { error: "No se pudo guardar. Intentá de nuevo." };
   }
@@ -219,12 +239,16 @@ export async function marcarCuota(
 /**
  * Devuelve los socios a exportar al PDF según los filtros del listado y el tipo elegido.
  * Se llama recién al descargar, así la página del listado no carga de más.
+ * Para "al día", `mesReferencia` ("AAAA-MM") indica hasta qué mes deben estar al día
+ * (por defecto, el actual).
  */
 export async function exportarSocios(
   filtros: FiltrosExportacion,
   tipo: TipoExportacion,
+  mesReferencia?: string,
 ): Promise<SocioExportable[]> {
-  const hoy = new Date();
+  // La deuda se calcula como si "hoy" fuera el mes de referencia: cuenta lo exigible hasta ahí.
+  const hoy = (tipo === "al-dia" && fechaReferencia(mesReferencia)) || new Date();
   const filas = await getTodosLosSocios(
     {
       q: filtros.q,
@@ -241,4 +265,15 @@ export async function exportarSocios(
     hoy,
   );
   return filas.map((f) => aExportable(f, detalle.get(f.socio.id) ?? [], hoy.getFullYear()));
+}
+
+/** Cuántos socios están al día a un mes de referencia ("AAAA-MM"), con los filtros del listado. */
+export async function contarSociosAlDia(filtros: FiltrosExportacion, mesReferencia: string): Promise<number> {
+  const hoy = fechaReferencia(mesReferencia) ?? new Date();
+  const filas = await getTodosLosSocios(
+    { q: filtros.q, estado: filtros.estado, metodoPago: filtros.metodoPago, cuotas: "al-dia" },
+    filtros.anio,
+    hoy,
+  );
+  return filas.length;
 }

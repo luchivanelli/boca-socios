@@ -3,11 +3,12 @@
 import { useRef, useState } from "react";
 import { FileDown, X } from "lucide-react";
 import { NOMBRE_PENA } from "@/lib/constants";
-import { exportarSocios } from "@/actions/socios";
+import { contarSociosAlDia, exportarSocios } from "@/actions/socios";
 import {
   COLUMNAS_EXPORTACION,
   COLUMNAS_POR_DEFECTO,
   TIPOS_EXPORTACION,
+  opcionesMesReferencia,
   valorColumna,
   type ClaveColumna,
   type FiltrosExportacion,
@@ -30,7 +31,35 @@ export function ExportarPdf({ filtros, conteos, hayFiltros }: Props) {
   const [generando, setGenerando] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const cantidad = conteos[tipo];
+  // Mes de referencia para "al día" (el primero es el actual).
+  const [opcionesMes] = useState(() => opcionesMesReferencia());
+  const mesActual = opcionesMes[0].valor;
+  const [mesReferencia, setMesReferencia] = useState(mesActual);
+  // Conteo de "al día" para un mes distinto del actual (el del mes actual ya viene en `conteos`).
+  const [conteoMes, setConteoMes] = useState<{ mes: string; cantidad: number | null } | null>(null);
+
+  const conteoAlDia =
+    mesReferencia === mesActual
+      ? conteos["al-dia"]
+      : conteoMes?.mes === mesReferencia
+        ? conteoMes.cantidad
+        : null;
+  const cantidad = tipo === "al-dia" ? conteoAlDia : conteos[tipo];
+  const etiquetaMes = opcionesMes.find((o) => o.valor === mesReferencia)?.etiqueta ?? "";
+
+  async function cambiarMesReferencia(mes: string) {
+    setMesReferencia(mes);
+    if (mes === mesActual) return;
+    setConteoMes({ mes, cantidad: null });
+    try {
+      const n = await contarSociosAlDia(filtros, mes);
+      // Si mientras tanto se eligió otro mes, se descarta esta respuesta.
+      setConteoMes((actual) => (actual?.mes === mes ? { mes, cantidad: n } : actual));
+    } catch (e) {
+      console.error(e);
+      setError("No se pudo calcular cuántos socios están al día ese mes.");
+    }
+  }
 
   function abrir() {
     setError(null);
@@ -53,8 +82,12 @@ export function ExportarPdf({ filtros, conteos, hayFiltros }: Props) {
     setError(null);
     try {
       // Los datos se piden recién acá: la página del listado no carga todos los socios.
-      const filas = await exportarSocios(filtros, tipo);
-      await generarPdf(filas, columnas, tipo);
+      const alDia = tipo === "al-dia";
+      const filas = await exportarSocios(filtros, tipo, alDia ? mesReferencia : undefined);
+      const descripcion = alDia
+        ? `Socios al día a ${etiquetaMes.toLowerCase()}`
+        : TIPOS_EXPORTACION[tipo];
+      await generarPdf(filas, columnas, tipo, descripcion, alDia ? mesReferencia : undefined);
       cerrar();
     } catch (e) {
       console.error(e);
@@ -132,9 +165,38 @@ export function ExportarPdf({ filtros, conteos, hayFiltros }: Props) {
                   </label>
                 ))}
               </div>
+              {tipo === "al-dia" && (
+                <div className="mt-3">
+                  <label htmlFor="mesReferencia" className="mb-1 block text-sm font-medium text-slate-700">
+                    Al día hasta
+                  </label>
+                  <select
+                    id="mesReferencia"
+                    value={mesReferencia}
+                    onChange={(e) => cambiarMesReferencia(e.target.value)}
+                    className="w-full rounded-md border border-slate-300 px-3 py-2.5 text-base text-slate-900 shadow-sm focus:border-boca-azul focus:outline-none focus:ring-2 focus:ring-boca-amarillo sm:w-auto sm:py-2 sm:text-sm"
+                  >
+                    {opcionesMes.map((o, i) => (
+                      <option key={o.valor} value={o.valor}>
+                        {o.etiqueta}
+                        {i === 0 ? " (mes actual)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Socios activos sin cuotas adeudadas hasta {etiquetaMes.toLowerCase()} inclusive.
+                  </p>
+                </div>
+              )}
               <p className="mt-2 text-xs text-slate-500">
-                Se van a exportar <strong>{cantidad}</strong> {cantidad === 1 ? "socio" : "socios"}
-                {hayFiltros ? " (respetando la búsqueda y los filtros aplicados en el listado)" : ""}.
+                {cantidad === null ? (
+                  "Calculando cuántos socios se van a exportar…"
+                ) : (
+                  <>
+                    Se van a exportar <strong>{cantidad}</strong> {cantidad === 1 ? "socio" : "socios"}
+                    {hayFiltros ? " (respetando la búsqueda y los filtros aplicados en el listado)" : ""}.
+                  </>
+                )}
               </p>
             </fieldset>
 
@@ -178,6 +240,7 @@ export function ExportarPdf({ filtros, conteos, hayFiltros }: Props) {
             </button>
             <button
               type="submit"
+              // Mientras se calcula el conteo (null) se puede descargar igual: la exportación hace su propia consulta.
               disabled={generando || columnas.length === 0 || cantidad === 0}
               className="inline-flex items-center justify-center gap-1.5 rounded-md bg-boca-azul px-4 py-2 text-sm font-semibold text-boca-amarillo shadow transition hover:bg-boca-azul-claro disabled:opacity-60"
             >
@@ -212,7 +275,13 @@ const ESTILO_COLUMNA: Partial<Record<ClaveColumna, Record<string, unknown>>> = {
 };
 
 /** Genera y descarga el PDF. Carga jsPDF bajo demanda para no inflar el bundle inicial. */
-async function generarPdf(filas: SocioExportable[], columnas: ClaveColumna[], tipo: TipoExportacion) {
+async function generarPdf(
+  filas: SocioExportable[],
+  columnas: ClaveColumna[],
+  tipo: TipoExportacion,
+  descripcion: string,
+  mesReferencia?: string,
+) {
   const [{ jsPDF }, { default: autoTable }] = await Promise.all([
     import("jspdf"),
     import("jspdf-autotable"),
@@ -240,7 +309,7 @@ async function generarPdf(filas: SocioExportable[], columnas: ClaveColumna[], ti
   doc.text(NOMBRE_PENA, 10, 8);
   doc.setFontSize(10);
   doc.setFont("helvetica", "normal");
-  doc.text(`${TIPOS_EXPORTACION[tipo]} · ${filas.length} ${filas.length === 1 ? "socio" : "socios"} · ${fecha}`, 10, 14);
+  doc.text(`${descripcion} · ${filas.length} ${filas.length === 1 ? "socio" : "socios"} · ${fecha}`, 10, 14);
 
   autoTable(doc, {
     startY: 24,
@@ -269,5 +338,5 @@ async function generarPdf(filas: SocioExportable[], columnas: ClaveColumna[], ti
   });
 
   const sufijo = hoy.toISOString().slice(0, 10);
-  doc.save(`socios-${tipo}-${sufijo}.pdf`);
+  doc.save(mesReferencia ? `socios-al-dia-a-${mesReferencia}.pdf` : `socios-${tipo}-${sufijo}.pdf`);
 }

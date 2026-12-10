@@ -1,5 +1,5 @@
 import type { Estado, MetodoPago } from "@prisma/client";
-import { ESTADO_LABEL, METODO_PAGO_LABEL } from "./constants";
+import { ESTADO_LABEL, MESES_LARGO, METODO_PAGO_LABEL } from "./constants";
 import { etiquetaCuota, formatearMes } from "./cuotas";
 import type { FilaListado } from "./listado";
 import type { Orden } from "./params";
@@ -35,6 +35,34 @@ export const TIPOS_EXPORTACION: Record<TipoExportacion, string> = {
   "al-dia": "Socios al día",
   deudores: "Socios deudores",
 };
+
+/** Cuántos meses hacia atrás se pueden elegir como referencia de "al día". */
+const MESES_REFERENCIA = 12;
+
+export type OpcionMesReferencia = { valor: string; etiqueta: string };
+
+/** Mes en formato "AAAA-MM". */
+export function claveMes(fecha: Date) {
+  return `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, "0")}`;
+}
+
+/** Meses que se pueden usar como referencia de "al día": del actual hacia atrás. */
+export function opcionesMesReferencia(hoy = new Date()): OpcionMesReferencia[] {
+  return Array.from({ length: MESES_REFERENCIA }, (_, i) => {
+    const fecha = new Date(hoy.getFullYear(), hoy.getMonth() - i, 1);
+    return { valor: claveMes(fecha), etiqueta: `${MESES_LARGO[fecha.getMonth()]} ${fecha.getFullYear()}` };
+  });
+}
+
+/**
+ * Fecha que se usa como "hoy" para calcular la deuda al mes de referencia (mitad de ese mes).
+ * Devuelve null si el valor no es uno de los meses permitidos.
+ */
+export function fechaReferencia(valor: string | undefined, hoy = new Date()): Date | null {
+  if (!valor || !opcionesMesReferencia(hoy).some((o) => o.valor === valor)) return null;
+  const [anio, mes] = valor.split("-").map(Number);
+  return new Date(anio, mes - 1, 15);
+}
 
 /** Columnas que se pueden incluir en el PDF, en el orden en que aparecen. */
 export const COLUMNAS_EXPORTACION = [

@@ -15,6 +15,12 @@ export async function getSocio(id: number) {
   });
 }
 
+/** Próximo Nº de socio libre: el más alto cargado + 1 (o 1 si no hay socios). */
+export async function getProximoNroSocio() {
+  const { _max } = await prisma.socio.aggregate({ _max: { nroSocio: true } });
+  return (_max.nroSocio ?? 0) + 1;
+}
+
 /**
  * Años con cuotas registradas (GROUP BY en la base, no trae todas las filas).
  * Devuelve la lista para el selector (descendente, con el año actual) y el primer año
@@ -80,9 +86,19 @@ export function calcularDeuda(
   return deuda;
 }
 
-export type AltasBajasPorMes = { altas: number[]; bajas: number[] };
+export type AltasBajasLocalidad = { localidad: string; altas: number; bajas: number };
 
-/** Cantidad de altas y bajas por mes (índice 0 = enero) según las fechas cargadas en cada ficha. */
+export type AltasBajasPorMes = {
+  altas: number[];
+  bajas: number[];
+  /** Por mes (índice 0 = enero): altas y bajas agrupadas por localidad, en orden alfabético. */
+  porLocalidad: AltasBajasLocalidad[][];
+};
+
+/**
+ * Cantidad de altas y bajas por mes (índice 0 = enero) según las fechas cargadas en cada ficha,
+ * con el detalle por localidad de cada mes.
+ */
 export async function getAltasBajasPorMes(anio: number): Promise<AltasBajasPorMes> {
   const desde = new Date(Date.UTC(anio, 0, 1));
   const hasta = new Date(Date.UTC(anio + 1, 0, 1));
@@ -90,14 +106,35 @@ export async function getAltasBajasPorMes(anio: number): Promise<AltasBajasPorMe
     where: {
       OR: [{ fechaAlta: { gte: desde, lt: hasta } }, { fechaBaja: { gte: desde, lt: hasta } }],
     },
-    select: { fechaAlta: true, fechaBaja: true },
+    select: { fechaAlta: true, fechaBaja: true, localidad: true },
   });
   const altas = Array<number>(12).fill(0);
   const bajas = Array<number>(12).fill(0);
-  for (const s of socios) {
-    if (s.fechaAlta && s.fechaAlta.getUTCFullYear() === anio) altas[s.fechaAlta.getUTCMonth()]++;
-    if (s.fechaBaja && s.fechaBaja.getUTCFullYear() === anio) bajas[s.fechaBaja.getUTCMonth()]++;
+  // Por mes: clave normalizada de la localidad → conteo (así "arroyo seco" y "Arroyo Seco" suman juntas).
+  const grupos = Array.from({ length: 12 }, () => new Map<string, AltasBajasLocalidad>());
+
+  function sumar(mes: number, localidad: string, tipo: "altas" | "bajas") {
+    const nombre = localidad.trim() || "Sin localidad";
+    const clave = nombre.toLocaleLowerCase("es");
+    const grupo = grupos[mes].get(clave) ?? { localidad: nombre, altas: 0, bajas: 0 };
+    grupo[tipo]++;
+    grupos[mes].set(clave, grupo);
   }
-  return { altas, bajas };
+
+  for (const s of socios) {
+    if (s.fechaAlta && s.fechaAlta.getUTCFullYear() === anio) {
+      altas[s.fechaAlta.getUTCMonth()]++;
+      sumar(s.fechaAlta.getUTCMonth(), s.localidad, "altas");
+    }
+    if (s.fechaBaja && s.fechaBaja.getUTCFullYear() === anio) {
+      bajas[s.fechaBaja.getUTCMonth()]++;
+      sumar(s.fechaBaja.getUTCMonth(), s.localidad, "bajas");
+    }
+  }
+
+  const porLocalidad = grupos.map((g) =>
+    [...g.values()].sort((a, b) => a.localidad.localeCompare(b.localidad, "es")),
+  );
+  return { altas, bajas, porLocalidad };
 }
 

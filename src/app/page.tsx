@@ -101,7 +101,7 @@ export default async function SociosPage({
         <Resumen titulo="Con deuda" valor={conteos.deudores} resaltar={conteos.deudores > 0} />
       </div>
 
-      <AltasBajas anio={anio} datos={altasBajas} />
+      <AltasBajas key={anio} anio={anio} datos={altasBajas} />
 
       {/* En celular el bloque es sticky; el envoltorio con el color de fondo deja un margen
           para que las tarjetas no se peguen al borde al pasar por debajo. */}

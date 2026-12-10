@@ -12,9 +12,11 @@ type Props = {
   action: (prev: FormState, formData: FormData) => Promise<FormState>;
   socio?: Socio;
   textoBoton: string;
+  /** Solo en el alta: número que se asignará si el campo queda vacío. */
+  proximoNroSocio?: number;
 };
 
-export function SocioForm({ action, socio, textoBoton }: Props) {
+export function SocioForm({ action, socio, textoBoton, proximoNroSocio }: Props) {
   const [state, formAction, pendiente] = useActionState(action, null);
   const errores = state?.fieldErrors ?? {};
 
@@ -59,14 +61,25 @@ export function SocioForm({ action, socio, textoBoton }: Props) {
             className={inputClase}
           />
         </Campo>
-        <Campo label="Nº de socio" name="nroSocio" error={errores.nroSocio}>
+        <Campo
+          label={socio ? "Nº de socio" : "Nº de socio (opcional)"}
+          name="nroSocio"
+          error={errores.nroSocio}
+          ayuda={
+            socio
+              ? undefined
+              : `Si lo dejás vacío se asigna solo${proximoNroSocio ? ` (el próximo es el ${proximoNroSocio})` : ""}.`
+          }
+        >
           <input
+            id="nroSocio"
             name="nroSocio"
             type="number"
             min={1}
             inputMode="numeric"
             defaultValue={socio?.nroSocio}
-            required
+            required={!!socio}
+            placeholder={!socio && proximoNroSocio ? `Automático: ${proximoNroSocio}` : undefined}
             className={inputClase}
           />
         </Campo>
