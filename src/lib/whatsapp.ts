@@ -41,6 +41,7 @@ export function mensajeDeuda(
     `Hola ${socio.nombre}! Te escribimos de ${NOMBRE_PENA}. ` +
     `Te recordamos que tenés ${texto}: ${describirCuotas(cuotas)}. `  +
     `Nuestro alias es: unicodeprimera (Banco Macro). ` +
+    `El valor de cada cuota es de $5000. ` +
     `Cualquier duda escribinos por acá. ¡Gracias y vamos Boca!`
   );
 }
